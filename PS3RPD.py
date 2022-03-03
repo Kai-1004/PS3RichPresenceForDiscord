@@ -27,7 +27,7 @@ class PrepWork(object):
         self.sleep_time = "35"                  # default sleep time is 35 seconds
         self.temperatureBoolean = "True"        # default to show temperature is True
         self.separateCovers = "False"           # default to have separate PSX and PS2 covers is False
-        self.resetTempOnGameChange = "True"
+        self.resetTimeOnGameChange = "True"
         self.RPC = None
 
     def getParams(self):
@@ -63,9 +63,9 @@ class PrepWork(object):
                 self.separateCovers = self.separateCovers[1]
                 self.separateCovers = self.separateCovers.rstrip("\n")
 
-                self.resetTempOnGameChange = lines[5]
-                self.resetTempOnGameChange = self.resetTempOnGameChange.split(": ")
-                self.resetTempOnGameChange = self.resetTempOnGameChange[1]
+                self.resetTimeOnGameChange = lines[5]
+                self.resetTimeOnGameChange = self.resetTimeOnGameChange.split(": ")
+                self.resetTimeOnGameChange = self.resetTimeOnGameChange[1]
 
                 self.isWebman(self.ip)
             except IndexError:
@@ -128,8 +128,9 @@ class PrepWork(object):
                     self.findIP()
                 else:
                     self.getIP()
-        except requests.ConnectionError:
+        except requests.ConnectionError as e:
             print("Some error occurred on input address, did your PS3's IP address change?\n")
+            print(e, "\n")
             self.getIP()
 
     def saveIP(self, ip):
@@ -150,7 +151,7 @@ class PrepWork(object):
         file.write(str(self.separateCovers))
 
         file.write("\nReset time elapsed on game change: ")
-        file.write(str(self.resetTempOnGameChange))
+        file.write(str(self.resetTimeOnGameChange))
         file.close()
 
     def findDiscord(self):
@@ -233,10 +234,13 @@ class GatherDetails(object):
                     if otherGame is not None:
                         otherGame = otherGame.group(1)          # excludes ">" "<"
                         self.gameName = otherGame               # set presence variable to game/file mounted
+                        cleanUp = ["\n", "(USA)", ".bin", ".BIN", ".iso", ".ISO", ".pkg", ".PKG", "(EUR)", "(JAP)", "(usa)", "(eur)","(jap)"]   # I don't know how many of these will actually
+                        # ever be used, but it should handle a majority of games people play?
+                        for i in range(len(cleanUp)):
+                            self.gameName = self.gameName.replace(cleanUp[i], "")
                         print("getGameInfo():   ", self.gameName)
 
-    # The lists in this function are not final, and are only representative of what i have found in my games,
-    # Please contribute any additional banned characters you come across so i can make this script better
+
     def validate(self):         # validates the game's name for Discord's art asset naming conventions (allows images to display)
         self.gameImage = self.gameName
 
@@ -249,16 +253,10 @@ class GatherDetails(object):
                 self.gameImage = "xmb"
 
         self.gameImage = self.gameImage.lower()
-        cleanUp = ["\n", "(USA)", ".bin", ".iso", ".pkg", "(EUR)", "(JAP)", "(usa)", "(eur)", "(jap)"]         # not prohibited, but not needed
-        prohibited = ["\n", ":", ";", "®", "™", "&amp", "&", "/", "'", ".", "★", "–", "　"]   # characters that can't be in the name
-        for i in range(len(cleanUp)):
-            self.gameImage = self.gameImage.replace(cleanUp[i], "")
-            self.gameName = self.gameName.replace(cleanUp[i], "")
-        for i in range(len(prohibited)):
-            self.gameImage = self.gameImage.replace(prohibited[i], "")
         self.gameImage = self.gameImage.replace(" ", "_")                   # spaces (" ") are not allowed in image name
+        self.gameImage = self.gameImage.replace("&amp;", "")               # "amp" would not be removed without this
+        self.gameImage = re.sub("[\W]+", "", self.gameImage)                # removes any non-letter, digit, or underscore
         self.gameImage = self.gameImage[:32]                                # max 32 characters
-        self.gameImage = self.gameImage.replace("&amp;", "&")               # unnecessary? (instances of &amp; are removed before reaching this?)
 
         print("validate():      ", self.gameImage)
 
@@ -270,17 +268,24 @@ setup.findDiscord()
 details = GatherDetails()
 previousGameTitle = ""
 timer = time.time()
+
+
 while True:
     details.getPage()
-    if setup.temperatureBoolean == "True" or setup.temperatureBoolean == "true":
-        details.getThermals()
     details.getGameInfo()
-    details.validate()
+    if setup.temperatureBoolean == "True" or setup.temperatureBoolean == "true":
+        if details.isPS3 is False:
+            details.CPUandRSX = "　　"        # do not display temperature regardless of user preference as it is not correct when playing PS2 games
+        else:
+            details.getThermals()
+    if details.gameName != previousGameTitle:
+        previousGameTitle = details.gameName
+        details.validate()                  # validate only needs to run if the game/app has been changed
+        if setup.resetTimeOnGameChange == "True" or setup.resetTimeOnGameChange == "true":
+            timer = time.time()
+    else:
+        print("prev validate(): ", details.gameImage)
     try:
-        if setup.resetTempOnGameChange == "True" or setup.resetTempOnGameChange == "true":
-            if details.gameName != previousGameTitle:
-                previousGameTitle = details.gameName
-                timer = time.time()
         setup.RPC.update(details=details.gameName, state=details.CPUandRSX, large_image=details.gameImage, start=timer)
     except(InvalidPipe, InvalidID):
         setup.findDiscord()
@@ -289,7 +294,3 @@ while True:
 
 # NOTES:
 # script will only read external config file once, any changes made won't be reflected until script is restarted
-
-#TODO:
-# Change validate() to remove any characters not [a-Z0-9 ] (currently has to go through an incomplete list of prohibited characters)
-# Remove temperature display when in PS2 game?
